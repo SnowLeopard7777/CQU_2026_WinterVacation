@@ -1,0 +1,14 @@
+﻿*.obj
+*.lst
+*.axf
+*.htm
+*.dep
+*.lnp
+*.d
+*.crf
+*.o
+/MDK-ARM/DebugConfig/
+/MDK-ARM/Listing/
+/MDK-ARM/Object/
+/MDK-ARM/*.uvgui.*
+/MDK-ARM/RTE/
