@@ -1,12 +1,11 @@
 /* USER CODE BEGIN Header */
 /**
   * File Name          : freertos.c
-  * Description        : SERVO SAFE RANGE CONTROL [60-90] - FIXED
+  * Description        : SERVO NARROW RANGE [60-70]
   * Pinout             : PF9 (Servo), PA15 (Button)
   * Logic              : 
-  * 1. Start: Directly go to Physical 60 (Logical 0)
-  * 2. Button: +2 deg (Logical)
-  * 3. Safety Range: STRICTLY Physical [60, 90]
+  * 1. Start: Physical 60
+  * 2. Range: Physical 60 -> 70 (Logical 0 -> 10)
   */
 /* USER CODE END Header */
 
@@ -21,11 +20,11 @@
 #include "string.h"
 
 // ==========================================
-// 安全范围配置 (已修正变量名)
+// 修改后的范围参数
 // ==========================================
 #define PHYS_BASE_ANGLE    60  // 物理起始角 (基准点)
-#define LOGICAL_MAX_ANGLE  30  // 最大逻辑行程 (即物理最大90度) <-- 名字改对了这个
-#define STEP_DEG           2   // 每次按键增加的角度
+#define LOGICAL_MAX_ANGLE  10  // 最大逻辑行程 (70 - 60 = 10度)
+#define STEP_DEG           2   // 每次按键增加 2度
 
 // 句柄
 TIM_HandleTypeDef htim14_servo;
@@ -99,11 +98,10 @@ void StartServoTask(void *argument)
   Button_PA15_Init();
   char msg[64];
   
-  // === 阶段一：直接定位到基准点 ===
+  // === 阶段一：直接定位到基准点 60度 ===
   int current_logical = 0; 
-  int current_physical = PHYS_BASE_ANGLE + current_logical; // 60 + 0 = 60
+  int current_physical = PHYS_BASE_ANGLE + current_logical; 
   
-  // 执行定位
   Servo_SetPhysicalAngle(current_physical);
   
   sprintf(msg, "=== System Start ===\r\nPos: Baseline (Phys %d)\r\n", current_physical);
@@ -111,18 +109,16 @@ void StartServoTask(void *argument)
 
   for(;;)
   {
-      // 检测按键
       if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
-          osDelay(20); // 消抖
+          osDelay(20); 
           if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
               
-              // 逻辑角度增加
               current_logical += STEP_DEG;
               
-              // 修正了这里的宏定义错误
+              // 限制在逻辑 10 度 (即物理 70 度)
               if (current_logical > LOGICAL_MAX_ANGLE) {
                   current_logical = LOGICAL_MAX_ANGLE;
-                  sprintf(msg, "!! Max Limit (Logical 30 / Phys 90) !!\r\n");
+                  sprintf(msg, "!! Max Limit (Logical 10 / Phys 70) !!\r\n");
                   HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
               } else {
                   current_physical = PHYS_BASE_ANGLE + current_logical;
@@ -132,7 +128,6 @@ void StartServoTask(void *argument)
                   HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
               }
               
-              // 等待松开
               while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
                   osDelay(10);
               }

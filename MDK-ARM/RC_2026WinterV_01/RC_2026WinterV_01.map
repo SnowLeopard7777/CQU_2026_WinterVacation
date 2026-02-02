@@ -4503,7 +4503,7 @@ Image component sizes
 
        364          0          0          0       1724      43342   cmsis_os2.o
        108          0          0          0          0       3498   dma.o
-       656        116         46          0         76      10188   freertos.o
+       656        116         46          0         76      10187   freertos.o
        172          0          0          0          0       2179   gpio.o
        710          0          0          0      30752       5865   heap_4.o
        342          0          0          0        276       7330   i2c.o
@@ -4531,7 +4531,7 @@ Image component sizes
        258          0          0          0        168       7049   usart.o
 
     ----------------------------------------------------------------------
-     24052        210        510         16      36040     419184   Object Totals
+     24052        210        510         16      36040     419183   Object Totals
          0          0         32          0          0          0   (incl. Generated)
        206         12          3          0          4          0   (incl. Padding)
 
@@ -4578,8 +4578,8 @@ Image component sizes
 
       Code (inc. data)   RO Data    RW Data    ZI Data      Debug   
 
-     24834        238        510         16      36040     419376   Grand Totals
-     24834        238        510         16      36040     419376   ELF Image Totals
+     24834        238        510         16      36040     419375   Grand Totals
+     24834        238        510         16      36040     419375   ELF Image Totals
      24834        238        510         16          0          0   ROM Totals
 
 ==============================================================================
