@@ -1,158 +1,107 @@
 /* USER CODE BEGIN Header */
 /**
-  * STM32F407 Gyro Final (Precision & Compile Fix)
-  * Fix: Added missing function prototypes for SystemClock_Config and MX_FREERTOS_Init.
+  ******************************************************************************
+  * File Name          : main.c
+  * Description        : System Init & Scheduler Start
+  ******************************************************************************
   */
 /* USER CODE END Header */
-
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
+#include "dma.h"
 #include "i2c.h"
+#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
-/* Private includes ----------------------------------------------------------*/
-/* USER CODE BEGIN Includes */
-#include "stdio.h"
-#include "string.h"
-/* USER CODE END Includes */
-
-/* Private define ------------------------------------------------------------*/
-/* USER CODE BEGIN PD */
-#define MPU6050_ADDR         0xD0 
-#define MPU6050_PWR_MGMT_1   0x6B
-#define MPU6050_GYRO_ZOUT_H  0x47
-/* USER CODE END PD */
-
-/* Private variables ---------------------------------------------------------*/
-/* USER CODE BEGIN PV */
-extern I2C_HandleTypeDef hi2c1;
-extern UART_HandleTypeDef huart1;
-
-float gyroZ_Offset = 0.0f;
-float currentYaw = 0.0f;
-char msg_buf[128]; 
-/* USER CODE END PV */
-
 /* Private function prototypes -----------------------------------------------*/
-// ?? ÐÞ¸´µã£º²¹È«ÁË¶ªÊ§µÄÏµÍ³º¯ÊýÉùÃ÷ ??
 void SystemClock_Config(void);
-void MX_FREERTOS_Init(void);  
-void UART_Print(char* str);
-void Soft_Delay(volatile uint32_t count);
-void MPU6050_Init(void);
-short MPU6050_Read_Raw_GyroZ(void);
+void MX_FREERTOS_Init(void);
 
-/* USER CODE BEGIN 0 */
-// Èí¼þÑÓÊ± (·ÀËÀ»úºËÐÄ)
-void Soft_Delay(volatile uint32_t count) {
-    while(count--) __NOP();
-}
-
-void UART_Print(char* str) {
-    HAL_UART_Transmit(&huart1, (uint8_t*)str, strlen(str), 100);
-}
-
-short MPU6050_Read_Raw_GyroZ(void) {
-    uint8_t buf[2];
-    if (HAL_I2C_Mem_Read(&hi2c1, MPU6050_ADDR, MPU6050_GYRO_ZOUT_H, 1, buf, 2, 20) != HAL_OK) return 0;
-    return (short)((buf[0] << 8) | buf[1]);
-}
-
-void MPU6050_Init(void) {
-    uint8_t data = 0x00;
-    // 1. »½ÐÑ
-    HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, MPU6050_PWR_MGMT_1, 1, &data, 1, 100);
-    UART_Print("Warming up (2s)...\r\n");
-    Soft_Delay(10000000); // Ô¤ÈÈ
-
-    // 2. Ð£×¼
-    UART_Print("Calibrating... DO NOT MOVE!\r\n");
-    long sum = 0;
-    for(int i=0; i<2000; i++) {
-        sum += MPU6050_Read_Raw_GyroZ();
-        Soft_Delay(2000); 
-    }
-    gyroZ_Offset = sum / 2000.0f;
-    
-    sprintf(msg_buf, "SUCCESS: Offset = %.2f\r\n", gyroZ_Offset);
-    UART_Print(msg_buf);
-}
-/* USER CODE END 0 */
-
+/**
+  * @brief  The application entry point.
+  * @retval int
+  */
 int main(void)
 {
+  /* USER CODE BEGIN 1 */
+  // å¼€å¯ FPU (æµ®ç‚¹è¿ç®—å•å…ƒ)ï¼Œé˜²æ­¢æ•°å­¦è®¡ç®—å¡æ­»
+  #if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
+    SCB->CPACR |= ((3UL << 10*2)|(3UL << 11*2));
+  #endif
+  /* USER CODE END 1 */
+
+  /* MCU Configuration--------------------------------------------------------*/
   HAL_Init();
-  SystemClock_Config(); // ÐÞ¸´ºó£¬ÕâÀï²»»áÔÙ±¨´íÁË
+  SystemClock_Config();
+
+  /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
+  MX_I2C1_Init();    // é™€èžºä»ª
+  MX_TIM2_Init();    // ç¼–ç å™¨
+  MX_TIM3_Init();    // ç¼–ç å™¨
+  MX_TIM4_Init();    // ã€æœºæ¢°è‡‚ PWMã€‘
+  MX_TIM8_Init();    // åº•ç›˜ PWM
   MX_USART1_UART_Init();
-  MX_I2C1_Init();
 
-  /* USER CODE BEGIN 2 */
-  UART_Print("\r\n=== ROBUST GYRO START ===\r\n");
-  
-  MPU6050_Init();
-  
-  UART_Print("Start rotating...\r\n");
-  
-  // --- ¹Ø¼ü²ÎÊý: Ê±¼ä»ý·ÖÏµÊý ---
-  // Èç¹û×ª90¶ÈÏÔÊ¾²»×¼£¬Î¢µ÷Õâ¸ö dt Öµ
-  float dt = 0.007f; 
-  int print_counter = 0;
-
-  while (1)
-  {
-      // 1. ¶ÁÈ¡
-      short rawZ = MPU6050_Read_Raw_GyroZ();
-      // 2. ×ª»» (¼õÈ¥¸Õ²ÅËã³öµÄ 1977)
-      float gyroZ_dps = (rawZ - gyroZ_Offset) / 131.0f;
-      
-      // 3. »ý·Ö (ËÀÇøÉèÎª 3.0 ·ÀÖ¹Æ¯ÒÆ)
-      if(gyroZ_dps > 3.0f || gyroZ_dps < -3.0f) {
-          currentYaw += gyroZ_dps * dt;
-      }
-
-      // 4. ´òÓ¡ (Ô¼Ã¿ 200ms)
-      print_counter++;
-      if (print_counter >= 20) {
-          sprintf(msg_buf, "Yaw: %.2f | Raw: %d\r\n", currentYaw, rawZ);
-          UART_Print(msg_buf);
-          print_counter = 0;
-      }
-      
-      // 5. Ñ­»·ÑÓÊ± (¿ØÖÆÆµÂÊ)
-      Soft_Delay(150000); 
-  }
-  /* USER CODE END 2 */
-
+  /* Init scheduler */
   osKernelInitialize();
-  MX_FREERTOS_Init(); // ÐÞ¸´ºó£¬ÕâÀïÒ²²»»á±¨´íÁË
+  MX_FREERTOS_Init();
+
+  /* Start scheduler */
   osKernelStart();
 
   while (1) {}
 }
 
-// ±£Áô SystemClock_Config ºÍ Error_Handler...
-void SystemClock_Config(void) {
+/**
+  * @brief System Clock Configuration
+  */
+void SystemClock_Config(void)
+{
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
   __HAL_RCC_PWR_CLK_ENABLE();
   __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLM = 4; // 8M¾§Õñ
+  RCC_OscInitStruct.PLL.PLLM = 4;
   RCC_OscInitStruct.PLL.PLLN = 168;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
   RCC_OscInitStruct.PLL.PLLQ = 4;
-  HAL_RCC_OscConfig(&RCC_OscInitStruct);
-  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK|RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
+  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
+                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV4;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
-  HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_5);
+
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_5) != HAL_OK)
+  {
+    Error_Handler();
+  }
 }
-void Error_Handler(void) { __disable_irq(); while (1); }
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  if (htim->Instance == TIM1) {
+    HAL_IncTick();
+  }
+}
+
+void Error_Handler(void)
+{
+  __disable_irq();
+  while (1) {}
+}

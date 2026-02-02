@@ -57,16 +57,36 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define MOTOR_AIN1_Pin GPIO_PIN_10
-#define MOTOR_AIN1_GPIO_Port GPIOB
-#define MOTOR_AIN2_Pin GPIO_PIN_11
-#define MOTOR_AIN2_GPIO_Port GPIOB
-#define MOTOR_BIN1_Pin GPIO_PIN_12
-#define MOTOR_BIN1_GPIO_Port GPIOB
-#define MOTOR_BIN2_Pin GPIO_PIN_13
-#define MOTOR_BIN2_GPIO_Port GPIOB
-#define MOTOR_STBY_Pin GPIO_PIN_14
-#define MOTOR_STBY_GPIO_Port GPIOB
+#define ENC_L_A_Pin GPIO_PIN_0
+#define ENC_L_A_GPIO_Port GPIOA
+#define ENC_L_B_Pin GPIO_PIN_1
+#define ENC_L_B_GPIO_Port GPIOA
+#define ENC_R_A_Pin GPIO_PIN_6
+#define ENC_R_A_GPIO_Port GPIOA
+#define ENC_R_B_Pin GPIO_PIN_7
+#define ENC_R_B_GPIO_Port GPIOA
+#define MOTOR_L_DIR_Pin GPIO_PIN_10
+#define MOTOR_L_DIR_GPIO_Port GPIOB
+#define MOTOR_R_DIR_Pin GPIO_PIN_12
+#define MOTOR_R_DIR_GPIO_Port GPIOB
+#define SERVO_ARM1_Pin GPIO_PIN_12
+#define SERVO_ARM1_GPIO_Port GPIOD
+#define SERVO_ARM2_Pin GPIO_PIN_13
+#define SERVO_ARM2_GPIO_Port GPIOD
+#define SERVO_CLAW_Pin GPIO_PIN_14
+#define SERVO_CLAW_GPIO_Port GPIOD
+#define MOTOR_L_PWM_Pin GPIO_PIN_6
+#define MOTOR_L_PWM_GPIO_Port GPIOC
+#define MOTOR_R_PWM_Pin GPIO_PIN_7
+#define MOTOR_R_PWM_GPIO_Port GPIOC
+#define DEBUG_TX_Pin GPIO_PIN_9
+#define DEBUG_TX_GPIO_Port GPIOA
+#define DEBUG_RX_Pin GPIO_PIN_10
+#define DEBUG_RX_GPIO_Port GPIOA
+#define IMU_SCL_Pin GPIO_PIN_6
+#define IMU_SCL_GPIO_Port GPIOB
+#define IMU_SDA_Pin GPIO_PIN_7
+#define IMU_SDA_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
