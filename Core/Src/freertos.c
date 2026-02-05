@@ -1,11 +1,7 @@
 /* USER CODE BEGIN Header */
 /**
   * File Name          : freertos.c
-  * Description        : SERVO NARROW RANGE [60-70]
-  * Pinout             : PF9 (Servo), PA15 (Button)
-  * Logic              : 
-  * 1. Start: Physical 60
-  * 2. Range: Physical 60 -> 70 (Logical 0 -> 10)
+  * Description        : SMALL FIGURE-8 (1m x 0.5m)
   */
 /* USER CODE END Header */
 
@@ -13,131 +9,234 @@
 #include "task.h"
 #include "main.h"
 #include "cmsis_os.h"
+
+/* USER CODE BEGIN Includes */
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
+#include "i2c.h"
 #include "stdio.h"
 #include "string.h"
+#include "math.h"
+/* USER CODE END Includes */
 
+/* USER CODE BEGIN PM */
 // ==========================================
-// –ﬁ∏ƒ∫Ûµƒ∑∂Œß≤Œ ˝
+// 1. ÂèÇÊï∞ÂÆö‰πâ (ÁõÆÊ†á: 1m x 0.5m)
 // ==========================================
-#define PHYS_BASE_ANGLE    60  // ŒÔ¿Ì∆ ºΩ« (ª˘◊ºµ„)
-#define LOGICAL_MAX_ANGLE  10  // ◊Ó¥Û¬ﬂº≠––≥Ã (70 - 60 = 10∂»)
-#define STEP_DEG           2   // √ø¥Œ∞¥º¸‘ˆº” 2∂»
+// Âä®Âäõ (ÈÄÇÂΩìÈôç‰Ωé‰ª•ÈÄÇÂ∫îÂ∞èÂçäÂæÑ)
+#define BASE_PWM            350     
 
-// æ‰±˙
-TIM_HandleTypeDef htim14_servo;
+// ËßíÈÄüÂ∫¶ (0.8 rad/s -> ÂçäÂæÑÁ∫¶ 25cm)
+#define TARGET_OMEGA        2.50f   
 
-osThreadId_t ServoTaskHandle;
-const osThreadAttr_t ServoTask_attributes = {
-  .name = "ServoTask",
-  .stack_size = 128 * 4,
+// MPU6050 Âú∞ÂùÄ
+#define MPU6050_ADDR        0xD0 
+#define PWR_MGMT_1_REG      0x6B
+#define GYRO_Z_OUT_H_REG    0x47
+
+// PID ÂèÇÊï∞ (KpÁ®çÂ§ß‰∏ÄÁÇπÔºå‰øùËØÅËΩ¨ÂºØÂäõÂ∫¶)
+typedef struct {
+    float Kp, Ki, Kd;
+    float prev_error, integral, out_limit;
+} PID_Config;
+
+PID_Config pid_gyro = {450.0f, 5.0f, 0.0f, 0, 0, 800};
+
+// Êú∫Ê¢∞ËáÇ
+#define CLAW_OPEN     68
+#define CLAW_GRIP     50
+#define BIG_HOME      55
+#define SMALL_HOME    145
+
+// ÂÖ®Â±ÄÂèòÈáè
+float gyro_z_offset = 0.0f;
+/* USER CODE END PM */
+
+/* USER CODE BEGIN Variables */
+extern TIM_HandleTypeDef htim2;
+extern TIM_HandleTypeDef htim3;
+extern TIM_HandleTypeDef htim4;
+extern TIM_HandleTypeDef htim8;
+extern I2C_HandleTypeDef hi2c1;
+
+osThreadId_t RobotTaskHandle;
+const osThreadAttr_t RobotTask_attributes = {
+  .name = "RobotTask",
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
+/* USER CODE END Variables */
 
-void StartServoTask(void *argument);
-void MX_FREERTOS_Init(void);
+/* Private function prototypes -----------------------------------------------*/
+void StartRobotTask(void *argument);
+void MX_FREERTOS_Init(void); 
 
-// === 1. ≥ı ºªØ∂Êª˙ (PF9 / TIM14) ===
-void Servo_TIM14_Init(void) {
-    __HAL_RCC_TIM14_CLK_ENABLE();
-    __HAL_RCC_GPIOF_CLK_ENABLE();
+/* USER CODE BEGIN PFP */
+// ==========================================
+// 2. È©±Âä®ÂáΩÊï∞
+// ==========================================
 
-    GPIO_InitTypeDef GPIO_InitStruct = {0};
-    GPIO_InitStruct.Pin = GPIO_PIN_9;
-    GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
-    GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-    GPIO_InitStruct.Alternate = GPIO_AF9_TIM14;
-    HAL_GPIO_Init(GPIOF, &GPIO_InitStruct);
-
-    htim14_servo.Instance = TIM14;
-    htim14_servo.Init.Prescaler = 83; 
-    htim14_servo.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim14_servo.Init.Period = 19999; 
-    htim14_servo.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-    htim14_servo.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
-    HAL_TIM_Base_Init(&htim14_servo);
-
-    TIM_OC_InitTypeDef sConfigOC = {0};
-    sConfigOC.OCMode = TIM_OCMODE_PWM1;
-    sConfigOC.Pulse = 1500; 
-    sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
-    sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
-    HAL_TIM_PWM_ConfigChannel(&htim14_servo, &sConfigOC, TIM_CHANNEL_1);
-    
-    HAL_TIM_PWM_Start(&htim14_servo, TIM_CHANNEL_1);
+void MPU6050_Init(void) {
+    uint8_t val = 0;
+    HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, PWR_MGMT_1_REG, 1, &val, 1, 100);
 }
 
-// === 2. ≥ı ºªØ∞¥≈• (PA15) ===
-void Button_PA15_Init(void) {
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    GPIO_InitTypeDef GPIO_InitStruct = {0};
-    GPIO_InitStruct.Pin = GPIO_PIN_15;
-    GPIO_InitStruct.Mode = GPIO_MODE_INPUT; 
-    GPIO_InitStruct.Pull = GPIO_PULLUP; 
-    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+float MPU6050_Read_GyroZ(void) {
+    uint8_t buf[2];
+    int16_t raw_val;
+    if (HAL_I2C_Mem_Read(&hi2c1, MPU6050_ADDR, GYRO_Z_OUT_H_REG, 1, buf, 2, 10) == HAL_OK) {
+        raw_val = (int16_t)((buf[0] << 8) | buf[1]);
+        float gyro_rad = (raw_val / 131.0f) * 0.017453f;
+        return gyro_rad - gyro_z_offset; 
+    }
+    return 0.0f;
 }
 
-// === 3. ŒÔ¿ÌΩ«∂»÷¥––∫Ø ˝ ===
-void Servo_SetPhysicalAngle(int angle) {
-    if (angle < 0) angle = 0;
-    if (angle > 180) angle = 180;
+void Set_Motor_PWM(int pwm_l, int pwm_r) {
+    if (pwm_l > 1000) pwm_l = 1000; else if (pwm_l < -1000) pwm_l = -1000;
+    if (pwm_r > 1000) pwm_r = 1000; else if (pwm_r < -1000) pwm_r = -1000;
+
+    // Â∑¶ËΩÆ
+    if (pwm_l >= 0) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_RESET);
+        __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, pwm_l);
+    } else {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, GPIO_PIN_SET);
+        __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, 1000 + pwm_l);
+    }
+
+    // Âè≥ËΩÆ
+    if (pwm_r >= 0) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_RESET);
+        __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_2, pwm_r);
+    } else {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
+        __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_2, 1000 + pwm_r);
+    }
+}
+
+void Set_Servo(TIM_HandleTypeDef *htim, uint32_t Channel, int angle) {
+    if(angle < 0) angle = 0; if(angle > 180) angle = 180;
     int pulse = 500 + (angle * 2000 / 180);
-    __HAL_TIM_SET_COMPARE(&htim14_servo, TIM_CHANNEL_1, pulse);
+    __HAL_TIM_SET_COMPARE(htim, Channel, pulse);
 }
+
+float PID_Compute(PID_Config *pid, float target, float measured, float dt) {
+    float error = target - measured;
+    pid->integral += error * dt;
+    if (pid->integral > 200) pid->integral = 200;     
+    if (pid->integral < -200) pid->integral = -200;
+    float derivative = (error - pid->prev_error) / dt;
+    pid->prev_error = error;
+    float output = (pid->Kp * error) + (pid->Ki * pid->integral) + (pid->Kd * derivative);
+    if (output > pid->out_limit) output = pid->out_limit; 
+    if (output < -pid->out_limit) output = -pid->out_limit;
+    return output;
+}
+/* USER CODE END PFP */
 
 void MX_FREERTOS_Init(void) {
-  ServoTaskHandle = osThreadNew(StartServoTask, NULL, &ServoTask_attributes);
+  RobotTaskHandle = osThreadNew(StartRobotTask, NULL, &RobotTask_attributes);
 }
 
-void StartServoTask(void *argument)
+/* USER CODE BEGIN Header_StartRobotTask */
+/* USER CODE END Header_StartRobotTask */
+void StartRobotTask(void *argument)
 {
-  Servo_TIM14_Init();
-  Button_PA15_Init();
+  /* USER CODE BEGIN StartRobotTask */
   char msg[64];
+
+  // 1. Á°¨‰ª∂ÂàùÂßãÂåñ
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1); 
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_2); 
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_3); 
   
-  // === Ω◊∂Œ“ª£∫÷±Ω”∂®ŒªµΩª˘◊ºµ„ 60∂» ===
-  int current_logical = 0; 
-  int current_physical = PHYS_BASE_ANGLE + current_logical; 
+  HAL_TIM_PWM_Start(&htim8, TIM_CHANNEL_1); 
+  HAL_TIM_PWM_Start(&htim8, TIM_CHANNEL_2); 
+  __HAL_TIM_MOE_ENABLE(&htim8);
   
-  Servo_SetPhysicalAngle(current_physical);
+  HAL_TIM_Encoder_Start(&htim2, TIM_CHANNEL_ALL);
+  HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
   
-  sprintf(msg, "=== System Start ===\r\nPos: Baseline (Phys %d)\r\n", current_physical);
+  Set_Servo(&htim4, TIM_CHANNEL_3, CLAW_OPEN);
+  Set_Servo(&htim4, TIM_CHANNEL_1, BIG_HOME);
+  Set_Servo(&htim4, TIM_CHANNEL_2, SMALL_HOME);
+
+  // ÈôÄËû∫‰ª™Ê†°ÂáÜ (ÂøÖÈ°ªÈùôÊ≠¢)
+  MPU6050_Init(); 
+  osDelay(200); 
+  
+  float sum = 0;
+  gyro_z_offset = 0.0f;
+  for(int i=0; i<200; i++) { 
+      sum += MPU6050_Read_GyroZ(); 
+      osDelay(5); 
+  }
+  gyro_z_offset = sum / 200.0f;
+
+  sprintf(msg, "Small 8 Ready. PWM=400. Offset=%.3f\r\n", gyro_z_offset);
   HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 100);
+
+  int state = 0; 
+  float target_omega = 0.0f;
+  float total_angle = 0.0f;
+  uint32_t last_tick = HAL_GetTick();
 
   for(;;)
   {
-      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
-          osDelay(20); 
-          if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
-              
-              current_logical += STEP_DEG;
-              
-              // œﬁ÷∆‘⁄¬ﬂº≠ 10 ∂» (º¥ŒÔ¿Ì 70 ∂»)
-              if (current_logical > LOGICAL_MAX_ANGLE) {
-                  current_logical = LOGICAL_MAX_ANGLE;
-                  sprintf(msg, "!! Max Limit (Logical 10 / Phys 70) !!\r\n");
-                  HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
-              } else {
-                  current_physical = PHYS_BASE_ANGLE + current_logical;
-                  Servo_SetPhysicalAngle(current_physical);
-                  
-                  sprintf(msg, "L: %d deg | P: %d deg\r\n", current_logical, current_physical);
-                  HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
-              }
-              
-              while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
-                  osDelay(10);
-              }
-          }
-      }
-      osDelay(10); 
-  }
-}
+      uint32_t now = HAL_GetTick();
+      float dt = (now - last_tick) / 1000.0f;
+      if (dt < 0.01f) { osDelay(1); continue; }
+      last_tick = now;
 
-// ’ºŒª
-void StartSensorTask(void *argument) { for(;;) osDelay(1000); }
-void StartChassisTask(void *argument) { for(;;) osDelay(1000); } 
-void StartLogicTask(void *argument) { for(;;) osDelay(1000); }
+      float gyro_z = MPU6050_Read_GyroZ();
+      total_angle += gyro_z * dt; 
+
+      switch(state) {
+          case 0: // Stop
+              if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
+                  osDelay(200);
+                  if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_RESET) {
+                      state = 1; 
+                      total_angle = 0;
+                      sprintf(msg, "GO: Small Left\r\n");
+                      HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
+                  }
+              }
+              break;
+              
+          case 1: // Left Circle
+              target_omega = TARGET_OMEGA; 
+              if (total_angle >= 6.25f) { // 360 deg
+                  state = 2;
+                  total_angle = 0;
+                  sprintf(msg, "Switch: Small Right\r\n");
+                  HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
+              }
+              break;
+              
+          case 2: // Right Circle
+              target_omega = -TARGET_OMEGA; 
+              if (total_angle <= -6.25f) { // -360 deg
+                  state = 0;
+                  target_omega = 0;
+                  sprintf(msg, "Done!\r\n");
+                  HAL_UART_Transmit(&huart1, (uint8_t*)msg, strlen(msg), 10);
+              }
+              break;
+      }
+
+      if (state != 0) {
+          float turn_val = PID_Compute(&pid_gyro, target_omega, gyro_z, dt);
+          int pwm_l = (int)(BASE_PWM - turn_val);
+          int pwm_r = (int)(BASE_PWM + turn_val);
+          Set_Motor_PWM(pwm_l, pwm_r);
+      } else {
+          Set_Motor_PWM(0, 0);
+      }
+      
+      osDelay(20);
+  }
+  /* USER CODE END StartRobotTask */
+}
